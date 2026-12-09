@@ -19,8 +19,6 @@ logging.basicConfig(
 )
 log = logging.getLogger("group-auto-lock")
 
-# Telegram groups sticker/GIF/game/inline-bot sending ko ek permission
-# can_send_other_messages ke through control karte hain.
 PERMISSION_FIELDS = {
     "text": "can_send_messages",
     "photos": "can_send_photos",
@@ -35,10 +33,12 @@ PERMISSION_FIELDS = {
 }
 DEFAULTS = {field: True for field in PERMISSION_FIELDS.values()}
 
+
 def connect():
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
     return con
+
 
 def init_db():
     with connect() as con:
@@ -67,6 +67,7 @@ def init_db():
             )
         """)
 
+
 def ensure_group(chat_id):
     with connect() as con:
         con.execute(
@@ -74,12 +75,14 @@ def ensure_group(chat_id):
             (chat_id,),
         )
 
+
 def get_group_settings(chat_id):
     ensure_group(chat_id)
     with connect() as con:
         return con.execute(
             "SELECT * FROM group_settings WHERE chat_id=?", (chat_id,)
         ).fetchone()
+
 
 def set_group_value(chat_id, column, value):
     if column not in DEFAULTS and column != "paused":
@@ -91,6 +94,7 @@ def set_group_value(chat_id, column, value):
             (int(value), chat_id),
         )
 
+
 def get_schedules(chat_id):
     with connect() as con:
         return con.execute(
@@ -99,10 +103,9 @@ def get_schedules(chat_id):
             (chat_id,),
         ).fetchall()
 
+
 def parse_time(value):
-    """Accept 24-hour HH:MM or 12-hour HH:MMAM / HH:MM AM format.
-    Internally store all times as HH:MM (24-hour) for schedule calculations.
-    """
+    """Accept 24-hour HH:MM or 12-hour HH:MMAM / HH:MM AM format."""
     raw = value.strip().upper().replace(" ", "")
     for fmt in ("%H:%M", "%I:%M%p"):
         try:
@@ -110,15 +113,20 @@ def parse_time(value):
             return parsed.strftime("%H:%M")
         except ValueError:
             pass
-    raise ValueError("Time format galat hai. Example: 06:45AM, 06:45 PM ya 18:45.")
+    raise ValueError(
+        "Time format galat hai. Example: 06:45AM, 06:45 PM ya 18:45."
+    )
+
 
 def display_time(value):
     """Convert stored 24-hour HH:MM into readable 12-hour AM/PM."""
     return datetime.strptime(value, "%H:%M").strftime("%I:%M %p")
 
+
 def minute(value):
     h, m = map(int, value.split(":"))
     return h * 60 + m
+
 
 def covered_minutes(start, end):
     a, b = minute(start), minute(end)
@@ -129,6 +137,7 @@ def covered_minutes(start, end):
         out.add(cur)
         cur = (cur + 1) % 1440
     return out
+
 
 def is_open_now(rows):
     if not rows:
@@ -143,15 +152,23 @@ def is_open_now(rows):
             return True
     return False
 
+
 async def admin_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat, user = update.effective_chat, update.effective_user
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
-        await update.effective_message.reply_text("Is command ko group mein use karein.")
+        await update.effective_message.reply_text(
+            "Is command ko group mein use karein."
+        )
         return False
     try:
         member = await context.bot.get_chat_member(chat.id, user.id)
-        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-            await update.effective_message.reply_text("Sirf group admins ye command use kar sakte hain.")
+        if member.status not in (
+            ChatMemberStatus.ADMINISTRATOR,
+            ChatMemberStatus.OWNER,
+        ):
+            await update.effective_message.reply_text(
+                "Sirf group admins ye command use kar sakte hain."
+            )
             return False
         return True
     except Exception:
@@ -159,18 +176,27 @@ async def admin_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Admin verify nahi ho paya.")
         return False
 
+
 async def check_bot_admin(chat_id, context):
     member = await context.bot.get_chat_member(chat_id, context.bot.id)
-    if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+    if member.status not in (
+        ChatMemberStatus.ADMINISTRATOR,
+        ChatMemberStatus.OWNER,
+    ):
         raise RuntimeError("Bot ko group admin banayein.")
-    if member.status == ChatMemberStatus.ADMINISTRATOR and not member.can_restrict_members:
+    if (
+        member.status == ChatMemberStatus.ADMINISTRATOR
+        and not member.can_restrict_members
+    ):
         raise RuntimeError("Bot ko Restrict Members permission dein.")
+
 
 def permission_object(settings, locked=False):
     values = {}
     for field in DEFAULTS:
         values[field] = False if locked else bool(settings[field])
     return ChatPermissions(**values)
+
 
 async def apply_group_state(chat_id, opened, context):
     settings = get_group_settings(chat_id)
@@ -180,6 +206,7 @@ async def apply_group_state(chat_id, opened, context):
         permissions=permission_object(settings, locked=not opened),
         use_independent_chat_permissions=True,
     )
+
 
 async def sync_one(chat_id, context, force=False):
     settings = get_group_settings(chat_id)
@@ -192,13 +219,21 @@ async def sync_one(chat_id, context, force=False):
     if force or previous != state:
         await apply_group_state(chat_id, state, context)
         last_state[chat_id] = state
-        log.info("Group %s => %s", chat_id, "OPEN" if state else "LOCKED")
+        log.info(
+            "Group %s => %s",
+            chat_id,
+            "OPEN" if state else "LOCKED",
+        )
+
 
 last_state = {}
 
+
 async def scheduler(context: ContextTypes.DEFAULT_TYPE):
     with connect() as con:
-        chats = con.execute("SELECT chat_id FROM group_settings").fetchall()
+        chats = con.execute(
+            "SELECT chat_id FROM group_settings"
+        ).fetchall()
     for row in chats:
         chat_id = row["chat_id"]
         try:
@@ -206,43 +241,64 @@ async def scheduler(context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             log.exception("Could not update group %s", chat_id)
 
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "🤖 Group Auto Lock Bot\n\n"
-        "Schedule:\n/addtime 05:00 08:00\n/deltime 1\n/schedule\n/status\n"
-        "/lock /unlock /pause /resume\n\n"
+        "Schedule:\n/addtime 05:00AM 08:00AM\n/deltime 1\n"
+        "/schedule\n/status\n/lock /unlock /pause /resume\n\n"
         "Permissions:\n/settings\n/set text on|off\n/set media on|off\n"
         "/set photos off\n/set stickers off\n/set polls off\n\n"
         f"Timezone: {TIMEZONE}"
     )
+
 
 async def addtime(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         return
     chat_id = update.effective_chat.id
     if len(context.args) != 2:
-        await update.effective_message.reply_text("Use: /addtime 06:45AM 08:30AM\nYa: /addtime 06:45 PM 10:00 PM\n24-hour format bhi supported hai: /addtime 18:45 22:00")
+        await update.effective_message.reply_text(
+            "Use: /addtime 06:45AM 08:30AM\n"
+            "Ya: /addtime 06:45 PM 10:00 PM\n"
+            "24-hour format bhi supported hai: /addtime 18:45 22:00"
+        )
         return
     try:
-        start, end = parse_time(context.args[0]), parse_time(context.args[1])
-        new_set = covered_minutes(start, end)
+        start_time = parse_time(context.args[0])
+        end_time = parse_time(context.args[1])
+        new_set = covered_minutes(start_time, end_time)
         for old in get_schedules(chat_id):
-            if new_set & covered_minutes(old["start_time"], old["end_time"]):
-                await update.effective_message.reply_text(f"Ye time schedule #{old['id']} se overlap karta hai.")
+            if new_set & covered_minutes(
+                old["start_time"], old["end_time"]
+            ):
+                await update.effective_message.reply_text(
+                    f"Ye time schedule #{old['id']} se overlap karta hai."
+                )
                 return
         with connect() as con:
             cur = con.execute(
-                "INSERT INTO schedules(chat_id,start_time,end_time) VALUES(?,?,?)",
-                (chat_id, start, end),
+                "INSERT INTO schedules(chat_id,start_time,end_time) "
+                "VALUES(?,?,?)",
+                (chat_id, start_time, end_time),
             )
             sid = cur.lastrowid
-        await update.effective_message.reply_text(f"✅ Schedule #{sid}: {display_time(start)} – {display_time(end)} added.\nGroup is time ke beech OPEN rahega.")
+
+        await update.effective_message.reply_text(
+            f"╭━━━「 ✅ SCHEDULE ADDED 」━━━╮\n\n"
+            f"📌 Schedule #{sid}\n"
+            f"⏰ {display_time(start_time)} – {display_time(end_time)}\n\n"
+            f"🟢 Group will stay OPEN during this time.\n"
+            f"🔒 बाकी समय Group अपने आप LOCK हो जाएगा।\n\n"
+            f"╰━━━━━━━━━━━━━━━━━━━━╯"
+        )
         await sync_one(chat_id, context, force=True)
     except ValueError as exc:
         await update.effective_message.reply_text(f"❌ {exc}")
     except Exception as exc:
         log.exception("addtime failed")
         await update.effective_message.reply_text(f"❌ {exc}")
+
 
 async def deltime(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -252,7 +308,10 @@ async def deltime(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     chat_id, sid = update.effective_chat.id, int(context.args[0])
     with connect() as con:
-        cur = con.execute("DELETE FROM schedules WHERE id=? AND chat_id=?", (sid, chat_id))
+        cur = con.execute(
+            "DELETE FROM schedules WHERE id=? AND chat_id=?",
+            (sid, chat_id),
+        )
     if not cur.rowcount:
         await update.effective_message.reply_text("Schedule ID nahi mila.")
         return
@@ -260,17 +319,25 @@ async def deltime(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(f"🗑 Schedule #{sid} deleted.")
     await sync_one(chat_id, context, force=True)
 
+
 async def schedule_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         return
     rows = get_schedules(update.effective_chat.id)
     if not rows:
-        await update.effective_message.reply_text("Koi schedule nahi. Example: /addtime 05:00 08:00")
+        await update.effective_message.reply_text(
+            "Koi schedule nahi. Example: /addtime 05:00AM 08:00AM"
+        )
         return
     lines = ["📅 Is group ka daily schedule:"]
-    lines += [f"#{r['id']}  {display_time(r['start_time'])} – {display_time(r['end_time'])} (OPEN)" for r in rows]
+    lines += [
+        f"#{r['id']}  {display_time(r['start_time'])} – "
+        f"{display_time(r['end_time'])} (OPEN)"
+        for r in rows
+    ]
     lines.append(f"Timezone: {TIMEZONE}")
     await update.effective_message.reply_text("\n".join(lines))
+
 
 async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -289,25 +356,33 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Time: {datetime.now(TIMEZONE).strftime('%H:%M:%S')} ({TIMEZONE})"
     )
 
+
 async def settings_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         return
     s = get_group_settings(update.effective_chat.id)
     names = [
-        ("Text", "can_send_messages"), ("Photos", "can_send_photos"),
-        ("Videos", "can_send_videos"), ("Documents", "can_send_documents"),
-        ("Audio/music", "can_send_audios"), ("Voice", "can_send_voice_notes"),
+        ("Text", "can_send_messages"),
+        ("Photos", "can_send_photos"),
+        ("Videos", "can_send_videos"),
+        ("Documents", "can_send_documents"),
+        ("Audio/music", "can_send_audios"),
+        ("Voice", "can_send_voice_notes"),
         ("Video notes", "can_send_video_notes"),
         ("Stickers/GIFs/inline bots", "can_send_other_messages"),
-        ("Polls", "can_send_polls"), ("Link previews", "can_add_web_page_previews"),
+        ("Polls", "can_send_polls"),
+        ("Link previews", "can_add_web_page_previews"),
     ]
     lines = ["⚙️ Is group ki permission settings:"]
     for label, key in names:
-        lines.append(f"{'🟢 ON' if s[key] else '🔴 OFF'} — {label}")
+        lines.append(
+            f"{'🟢 ON' if s[key] else '🔴 OFF'} — {label}"
+        )
     lines.append("\nChange: /set photos off")
     lines.append("All media: /set media off")
     lines.append("Stickers/GIFs: /set stickers off")
     await update.effective_message.reply_text("\n".join(lines))
+
 
 async def set_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -315,21 +390,28 @@ async def set_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(context.args) != 2:
         await update.effective_message.reply_text(
             "Use: /set photos off\n"
-            "Options: text, photos, videos, documents, audio, voice, videonotes, "
-            "stickers, polls, linkpreview, media\nValue: on/off"
+            "Options: text, photos, videos, documents, audio, voice, "
+            "videonotes, stickers, polls, linkpreview, media\n"
+            "Value: on/off"
         )
         return
     key, raw = context.args[0].lower(), context.args[1].lower()
     if raw not in ("on", "off"):
-        await update.effective_message.reply_text("Value sirf on ya off ho sakti hai.")
+        await update.effective_message.reply_text(
+            "Value sirf on ya off ho sakti hai."
+        )
         return
     value = raw == "on"
     chat_id = update.effective_chat.id
 
     if key == "media":
         columns = [
-            "can_send_photos", "can_send_videos", "can_send_documents",
-            "can_send_audios", "can_send_voice_notes", "can_send_video_notes",
+            "can_send_photos",
+            "can_send_videos",
+            "can_send_documents",
+            "can_send_audios",
+            "can_send_voice_notes",
+            "can_send_video_notes",
         ]
     elif key in ("sticker", "stickers", "gif", "gifs"):
         columns = ["can_send_other_messages"]
@@ -340,10 +422,14 @@ async def set_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif key in ("videonote", "videonotes"):
         columns = ["can_send_video_notes"]
         key = "videonotes"
-    elif key in ("text", "photos", "videos", "documents", "audio", "voice", "polls"):
+    elif key in (
+        "text", "photos", "videos", "documents", "audio", "voice", "polls"
+    ):
         columns = [PERMISSION_FIELDS[key]]
     else:
-        await update.effective_message.reply_text("Unknown setting. /settings dekhein.")
+        await update.effective_message.reply_text(
+            "Unknown setting. /settings dekhein."
+        )
         return
 
     for column in columns:
@@ -351,8 +437,6 @@ async def set_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         settings = get_group_settings(chat_id)
-        # Apply immediately only when schedule says OPEN. While locked, keep all
-        # member permissions disabled until the next OPEN transition.
         current = is_open_now(get_schedules(chat_id))
         if current is True and not settings["paused"]:
             await apply_group_state(chat_id, True, context)
@@ -361,7 +445,10 @@ async def set_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"✅ {key} {raw.upper()} set kar diya — sirf is group ke liye."
         )
     except Exception as exc:
-        await update.effective_message.reply_text(f"Setting save ho gayi, apply error: {exc}")
+        await update.effective_message.reply_text(
+            f"Setting save ho gayi, apply error: {exc}"
+        )
+
 
 async def lock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -370,9 +457,12 @@ async def lock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await apply_group_state(chat_id, False, context)
         last_state[chat_id] = False
-        await update.effective_message.reply_text("🔒 Group locked. Members message nahi kar sakenge.")
+        await update.effective_message.reply_text(
+            "🔒 Group locked. Members message nahi kar sakenge."
+        )
     except Exception as exc:
         await update.effective_message.reply_text(f"❌ {exc}")
+
 
 async def unlock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -381,15 +471,21 @@ async def unlock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await apply_group_state(chat_id, True, context)
         last_state[chat_id] = True
-        await update.effective_message.reply_text("🔓 Group opened. Is group ki saved permissions apply ho gayi.")
+        await update.effective_message.reply_text(
+            "🔓 Group opened. Is group ki saved permissions apply ho gayi."
+        )
     except Exception as exc:
         await update.effective_message.reply_text(f"❌ {exc}")
+
 
 async def pause_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
         return
     set_group_value(update.effective_chat.id, "paused", True)
-    await update.effective_message.reply_text("⏸ Is group ka auto schedule pause hua. Current permissions same rahengi.")
+    await update.effective_message.reply_text(
+        "⏸ Is group ka auto schedule pause hua. Current permissions same rahengi."
+    )
+
 
 async def resume_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update, context):
@@ -398,28 +494,46 @@ async def resume_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     set_group_value(chat_id, "paused", False)
     try:
         await sync_one(chat_id, context, force=True)
-        await update.effective_message.reply_text("▶️ Is group ka schedule resume hua.")
+        await update.effective_message.reply_text(
+            "▶️ Is group ka schedule resume hua."
+        )
     except Exception as exc:
         await update.effective_message.reply_text(f"❌ {exc}")
 
+
 async def post_init(app):
     init_db()
-    app.job_queue.run_repeating(scheduler, interval=CHECK_EVERY_SECONDS, first=2, name="scheduler")
+    app.job_queue.run_repeating(
+        scheduler,
+        interval=CHECK_EVERY_SECONDS,
+        first=2,
+        name="scheduler",
+    )
     log.info("Started in timezone %s", TIMEZONE)
+
 
 def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable missing.")
     app = ApplicationBuilder().token(TOKEN).post_init(post_init).build()
     handlers = {
-        "start": start, "help": start, "addtime": addtime, "deltime": deltime,
-        "schedule": schedule_cmd, "status": status_cmd, "settings": settings_cmd,
-        "set": set_cmd, "lock": lock_cmd, "unlock": unlock_cmd,
-        "pause": pause_cmd, "resume": resume_cmd,
+        "start": start,
+        "help": start,
+        "addtime": addtime,
+        "deltime": deltime,
+        "schedule": schedule_cmd,
+        "status": status_cmd,
+        "settings": settings_cmd,
+        "set": set_cmd,
+        "lock": lock_cmd,
+        "unlock": unlock_cmd,
+        "pause": pause_cmd,
+        "resume": resume_cmd,
     }
     for command, callback in handlers.items():
         app.add_handler(CommandHandler(command, callback))
     app.run_polling(drop_pending_updates=True)
+
 
 if __name__ == "__main__":
     main()
