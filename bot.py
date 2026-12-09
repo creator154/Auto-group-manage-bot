@@ -100,13 +100,21 @@ def get_schedules(chat_id):
         ).fetchall()
 
 def parse_time(value):
-    try:
-        parsed = datetime.strptime(value, "%H:%M")
-        if parsed.strftime("%H:%M") != value:
-            raise ValueError
-        return value
-    except ValueError:
-        raise ValueError("Time HH:MM format mein dein, jaise 05:30.")
+    """Accept 24-hour HH:MM or 12-hour HH:MMAM / HH:MM AM format.
+    Internally store all times as HH:MM (24-hour) for schedule calculations.
+    """
+    raw = value.strip().upper().replace(" ", "")
+    for fmt in ("%H:%M", "%I:%M%p"):
+        try:
+            parsed = datetime.strptime(raw, fmt)
+            return parsed.strftime("%H:%M")
+        except ValueError:
+            pass
+    raise ValueError("Time format galat hai. Example: 06:45AM, 06:45 PM ya 18:45.")
+
+def display_time(value):
+    """Convert stored 24-hour HH:MM into readable 12-hour AM/PM."""
+    return datetime.strptime(value, "%H:%M").strftime("%I:%M %p")
 
 def minute(value):
     h, m = map(int, value.split(":"))
@@ -213,7 +221,7 @@ async def addtime(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     chat_id = update.effective_chat.id
     if len(context.args) != 2:
-        await update.effective_message.reply_text("Use: /addtime 05:00 08:00\nOvernight: /addtime 22:00 05:00")
+        await update.effective_message.reply_text("Use: /addtime 06:45AM 08:30AM\nYa: /addtime 06:45 PM 10:00 PM\n24-hour format bhi supported hai: /addtime 18:45 22:00")
         return
     try:
         start, end = parse_time(context.args[0]), parse_time(context.args[1])
@@ -228,7 +236,7 @@ async def addtime(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (chat_id, start, end),
             )
             sid = cur.lastrowid
-        await update.effective_message.reply_text(f"✅ Schedule #{sid}: {start}–{end} added.")
+        await update.effective_message.reply_text(f"✅ Schedule #{sid}: {display_time(start)} – {display_time(end)} added.\nGroup is time ke beech OPEN rahega.")
         await sync_one(chat_id, context, force=True)
     except ValueError as exc:
         await update.effective_message.reply_text(f"❌ {exc}")
@@ -260,7 +268,7 @@ async def schedule_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Koi schedule nahi. Example: /addtime 05:00 08:00")
         return
     lines = ["📅 Is group ka daily schedule:"]
-    lines += [f"#{r['id']}  {r['start_time']} – {r['end_time']} (OPEN)" for r in rows]
+    lines += [f"#{r['id']}  {display_time(r['start_time'])} – {display_time(r['end_time'])} (OPEN)" for r in rows]
     lines.append(f"Timezone: {TIMEZONE}")
     await update.effective_message.reply_text("\n".join(lines))
 
